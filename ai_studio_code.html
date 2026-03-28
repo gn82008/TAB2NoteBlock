@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>Minecraft NoteBlock TAB Converter</title>
+    <style>
+        body { font-family: sans-serif; background: #f4f4f9; padding: 20px; display: flex; flex-direction: column; align-items: center; }
+        .container { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); width: 1000px; }
+        
+        /* プレビューエリア */
+        #preview-area {
+            background: #222; color: #0f0; padding: 15px; border-radius: 5px;
+            font-family: 'Courier New', Courier, monospace; min-height: 120px;
+            white-space: pre; overflow-x: auto; margin-bottom: 20px; font-size: 16px;
+            line-height: 1.4; border: 2px solid #444;
+        }
+
+        /* コントロールエリア */
+        .controls { margin-bottom: 20px; display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+        button { cursor: pointer; border: none; border-radius: 4px; padding: 10px 18px; font-weight: bold; transition: 0.1s; }
+        button:active { transform: translateY(2px); }
+        .btn-tech { background: #e0e0e0; border: 1px solid #ccc; }
+        .btn-tech.active { background: #ffeb3b; border: 2px solid #fbc02d; box-shadow: inset 0 2px 4px rgba(0,0,0,0.2); }
+        .btn-action { background: #2196F3; color: white; }
+        .btn-save { background: #4CAF50; color: white; }
+        .btn-clear { background: #f44336; color: white; }
+
+        /* 指板エリア */
+        .fretboard { display: grid; grid-template-columns: 80px repeat(13, 1fr); gap: 3px; background: #999; padding: 5px; border-radius: 4px; }
+        .string-label { background: #333; color: white; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: bold; }
+        
+        .fret { 
+            background: white; border: 1px solid #bbb; height: 60px; 
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            font-size: 13px; cursor: pointer; user-select: none;
+        }
+        .fret:hover { background: #e3f2fd; }
+        
+        /* 開放弦(0フレット)をグレーに設定 */
+        .fret-open { background: #cccccc; border-right: 3px solid #666; }
+        .fret-open:hover { background: #bbbbbb; }
+
+        .fret span { color: #666; font-size: 11px; margin-top: 2px; }
+        .fret-num { font-weight: bold; color: #000; font-size: 16px; }
+        
+        /* 範囲外（マイクラで鳴らせない音） */
+        .invalid { background: #eee; color: #bbb; cursor: not-allowed; opacity: 0.5; }
+        .invalid:hover { background: #eee; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2 style="text-align: center; margin-top: 0;">Minecraft NoteBlock TAB Converter</h2>
+    
+    <div id="preview-area">【プレビュー】</div>
+
+    <div class="controls">
+        <button class="btn-tech" id="btn-h" onclick="setTech('h')">Hammer-on (h)</button>
+        <button class="btn-tech" id="btn-p" onclick="setTech('p')">Pull-off (p)</button>
+        <button class="btn-tech" id="btn-s" onclick="setTech('s')">Slide (s)</button>
+        <button class="btn-action" onclick="addNewline()" style="margin-left: 20px;">改行</button>
+        <button class="btn-save" onclick="saveToFile()">保存 (TAB.txt)</button>
+        <button class="btn-clear" onclick="clearAll()">クリア</button>
+    </div>
+
+    <div class="fretboard" id="fretboard">
+        <!-- JSで生成 -->
+    </div>
+    <p style="font-size: 12px; color: #666; text-align: center;">※0フレット（開放弦）はグレーの列です。数字はクリック回数を示します。</p>
+</div>
+
+<script>
+    // チューニング設定 (画像に基づいた半音下げ)
+    const stringOffsets = [21, 16, 12, 7, 2, -3]; 
+    const stringNames = ["1弦(Eb)", "2弦(Bb)", "3弦(Gb)", "4弦(Db)", "5弦(Ab)", "6弦(Eb)"];
+
+    let currentLine = []; 
+    let allLines = [];
+    let activeTech = null;
+
+    // 指板の生成
+    const board = document.getElementById('fretboard');
+    for (let s = 0; s < 6; s++) {
+        const label = document.createElement('div');
+        label.className = 'string-label';
+        label.innerText = stringNames[s];
+        board.appendChild(label);
+
+        for (let f = 0; f <= 12; f++) {
+            const clickCount = stringOffsets[s] + f;
+            const btn = document.createElement('div');
+            btn.className = 'fret';
+            
+            // 0フレットならグレーのクラスを追加
+            if (f === 0) btn.classList.add('fret-open');
+
+            if (clickCount >= 0 && clickCount <= 24) {
+                btn.innerHTML = `<div class="fret-num">${f}</div><span>(${clickCount})</span>`;
+                btn.onclick = () => addNote(clickCount);
+            } else {
+                btn.classList.add('invalid');
+                btn.innerHTML = `<div class="fret-num">${f}</div><span>-</span>`;
+            }
+            board.appendChild(btn);
+        }
+    }
+
+    function setTech(tech) {
+        if (activeTech === tech) {
+            activeTech = null;
+            document.getElementById(`btn-${tech}`).classList.remove('active');
+        } else {
+            if (activeTech) document.getElementById(`btn-${activeTech}`).classList.remove('active');
+            activeTech = tech;
+            document.getElementById(`btn-${tech}`).classList.add('active');
+        }
+    }
+
+    function addNote(val) {
+        if (activeTech) {
+            // 直前のノートがあるか確認
+            if (currentLine.length > 0 && typeof currentLine[currentLine.length - 1] === 'number') {
+                const prev = currentLine.pop();
+                currentLine.push({ tech: activeTech, n1: prev, n2: val });
+            } else {
+                currentLine.push(val); // 前に音がない場合は単音として処理
+            }
+            activeTech = null;
+            document.querySelectorAll('.btn-tech').forEach(b => b.classList.remove('active'));
+        } else {
+            currentLine.push(val);
+        }
+        updatePreview();
+    }
+
+    function addNewline() {
+        if (currentLine.length > 0) {
+            allLines.push([...currentLine]);
+            currentLine = [];
+            updatePreview();
+        }
+    }
+
+    function formatLine(lineData) {
+        let topRow = "";
+        let bottomRow = "";
+        const colWidth = 6;
+        
+        lineData.forEach((item) => {
+            if (typeof item === 'object') { // テクニック [n1-n2]
+                const combined = `${item.n1}-${item.n2}`;
+                const techStr = ` ${item.tech} `.padStart(Math.floor((combined.length + 3) / 2)).padEnd(combined.length);
+                
+                bottomRow += combined.padEnd(colWidth);
+                topRow += techStr.padEnd(colWidth);
+            } else { // 単音
+                bottomRow += String(item).padEnd(colWidth);
+                topRow += "".padEnd(colWidth);
+            }
+        });
+        return topRow.trimEnd() + "\n" + bottomRow.trimEnd();
+    }
+
+    function updatePreview() {
+        const area = document.getElementById('preview-area');
+        let fullText = "";
+        
+        allLines.forEach(line => {
+            fullText += formatLine(line) + "\n\n";
+        });
+        
+        if (currentLine.length > 0) {
+            fullText += formatLine(currentLine);
+        }
+
+        area.innerText = fullText || "【プレビュー】";
+    }
+
+    function clearAll() {
+        if(!confirm("すべてクリアしますか？")) return;
+        allLines = [];
+        currentLine = [];
+        activeTech = null;
+        document.querySelectorAll('.btn-tech').forEach(b => b.classList.remove('active'));
+        updatePreview();
+    }
+
+    function saveToFile() {
+        let finalOutput = "\r\n"; // 1行目は空行
+        allLines.forEach(line => {
+            finalOutput += formatLine(line) + "\r\n\r\n";
+        });
+        if (currentLine.length > 0) {
+            finalOutput += formatLine(currentLine);
+        }
+
+        const blob = new Blob([finalOutput], { type: 'text/plain' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'TAB.txt';
+        a.click();
+    }
+</script>
+
+</body>
+</html>
